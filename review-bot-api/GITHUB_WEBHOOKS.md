@@ -39,9 +39,9 @@ After verifying the signature, handle only `X-GitHub-Event: pull_request`:
 - **`edited`**: Run only if `changes.body` is present and the bot mention is in the new description (`pull_request.body`) but not the old one (`changes.body.from`). An edit that leaves an existing mention in place does not retrigger the bot. Skip title-only or base-branch-only edits.
 - **Other actions and events**: Ignore them for review purposes. This includes new commits (`synchronize`), reopened PRs, comments, and installation events.
 
-The handler computes HMAC-SHA256 over the exact request bytes using the [shared secret loaded from Vaultwarden](README.md#configure-the-webhook-secret). It compares the digest in constant time and returns `403 Forbidden` for a missing or invalid signature. After verification it decodes `pull_request` deliveries and logs only the delivery ID, action, repository, and PR number. It acknowledges other signed events, including `ping`, without decoding them. Review triggers are not implemented yet.
+The handler computes HMAC-SHA256 over the exact request bytes using the [shared secret loaded from Vaultwarden](README.md#configure-the-webhook-secret). It compares the digest in constant time and returns `403 Forbidden` for a missing or invalid signature. After verification it decodes `pull_request` deliveries and logs only the delivery ID, action, repository, and PR number. It acknowledges other signed events, including `ping`, without decoding them. Eligible events are queued for [PR file fetching](README.md#configure-pr-file-fetching); reviews are not implemented.
 
-The signature covers the body, not the event or delivery ID headers, and does not prevent replay. Keep HTTPS enabled. Before triggering reviews, add delivery deduplication and check that the installation and repository are allowed to trigger the bot.
+The signature covers the body, not the event or delivery ID headers, and does not prevent replay. Keep HTTPS enabled. File-fetch delivery deduplication is in-memory and temporary; installation tokens enforce GitHub's access permissions. Before triggering reviews, implement durable replay protection and verify installation and repository authorization.
 
 ## Inspect a real delivery
 

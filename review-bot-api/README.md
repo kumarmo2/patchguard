@@ -1,6 +1,6 @@
 # review-bot-api
 
-GitHub webhook receiver. It verifies signed deliveries and logs pull request metadata; it does not run reviews yet.
+GitHub webhook receiver. It verifies signed deliveries and fetches changed files for eligible pull requests; it does not run reviews yet.
 
 ## Configure the webhook secret
 
@@ -9,6 +9,19 @@ GitHub webhook receiver. It verifies signed deliveries and logs pull request met
 3. Save the same value in the **Password** field of a Vaultwarden login item named `github-review-app-v1`. Set `GITHUB_WEBHOOK_SECRET_ITEM` to use a different item name or ID; the environment variable contains the item reference, not the secret.
 
 The API loads the secret once at startup and will not listen if it is missing, empty, or cannot be retrieved. The account running the API needs the `bw` CLI on its `PATH` and must already be logged in to the Vaultwarden server with access to the item. `SECRET_PASSWORD_FILE` points to the file used to unlock that vault, not a file containing the webhook secret. When rotating the secret on the systemd host, update GitHub and Vaultwarden, then run `make deploy` to sync the vault and restart the API. A plain service restart does not sync the vault. Deliveries can fail while the values differ.
+
+## Configure PR file fetching
+
+The worker starts with the service. These settings are required at startup:
+
+- `GITHUB_APP_ID`: the GitHub App's numeric ID.
+- `GITHUB_APP_PRIVATE_KEY_ITEM`: Vaultwarden item ID containing the app's PEM private key in its Password field. This is separate from the webhook secret. Sync the vault and restart after key rotation.
+
+Install the app with **Pull requests: read** permission. Manage repository access through the GitHub App installation; adding a repository does not require a service config change or redeploy.
+
+Opened PRs and edits adding `@patchguard-bot` enqueue a fetch. One worker and a 10-job in-memory queue bound concurrency; full queues return 503. GitHub does not automatically redeliver failed deliveries. Accepted jobs and the 24-hour delivery deduplication cache are lost on restart; a failed background job is logged and needs manual redelivery. A successful webhook response only confirms enqueueing.
+
+For debugging, the worker prints newline-delimited JSON start, file, and end records to stdout. **This includes repository code**, which systemd may retain in the journal. Restrict log access and set retention accordingly. Patches are capped at 10 MiB per job; missing and skipped patches are counted. GitHub caps results at 3,000 files. A page over 16 MiB, timeout, or other error stops the job without an end record. A slow stdout can block the worker (but not the webhook); queued jobs may then be rejected. Output is not a complete or applyable patch file.
 
 ## Run locally
 

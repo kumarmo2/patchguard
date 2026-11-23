@@ -30,7 +30,7 @@ const (
 	maxWebhookBodyBytes      = 25_000_000
 )
 
-func handler(webhookSecret string) http.Handler {
+func handler(webhookSecret string, worker *prWorker) http.Handler {
 	key := []byte(webhookSecret)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhooks/github", func(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +87,11 @@ func handler(webhookSecret string) http.Handler {
 		}
 		log.Printf("github webhook event=pull_request delivery=%q action=%q repository=%q number=%d",
 			r.Header.Get("X-GitHub-Delivery"), event.Action, repository, event.Number)
+
+		if status, message := worker.enqueue(event, r.Header.Get("X-GitHub-Delivery")); status != 0 {
+			http.Error(w, message, status)
+			return
+		}
 		fmt.Fprint(w, "OK\n")
 	})
 	return mux
@@ -122,6 +127,25 @@ func main() {
 		log.Fatal("GitHub webhook secret from Vaultwarden is empty")
 	}
 
+	appID, err := strconv.ParseInt(os.Getenv("GITHUB_APP_ID"), 10, 64)
+	if err != nil || appID <= 0 {
+		log.Fatal("GITHUB_APP_ID must be a positive integer")
+	}
+	keyItem := os.Getenv("GITHUB_APP_PRIVATE_KEY_ITEM")
+	if keyItem == "" {
+		log.Fatal("GITHUB_APP_PRIVATE_KEY_ITEM must identify the Vaultwarden private key item")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+	privateKey, err := secrets.GetSecret(ctx, keyItem)
+	cancel()
+	if err != nil || strings.TrimSpace(privateKey) == "" {
+		log.Fatal("load GitHub App private key from Vaultwarden failed or key is empty")
+	}
+	if err := validateAppKey(appID, []byte(privateKey)); err != nil {
+		log.Fatalf("invalid GitHub App private key: %v", err)
+	}
+	worker := newPRWorker(githubJobRunner(appID, []byte(privateKey), os.Stdout))
+
 	port := "8888"
 	if value, ok := os.LookupEnv("PORT"); ok {
 		if _, err := strconv.ParseUint(value, 10, 16); err != nil {
@@ -136,5 +160,5 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("review-bot-api listening on %s", listener.Addr())
-	log.Fatal(http.Serve(listener, handler(webhookSecret)))
+	log.Fatal(http.Serve(listener, handler(webhookSecret, worker)))
 }

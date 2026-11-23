@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testWebhookSecret = "test-webhook-secret"
@@ -44,7 +45,7 @@ func TestWebhook(t *testing.T) {
 			request.Header.Set("X-GitHub-Event", tt.event)
 			request.Header.Set(githubSignatureHeader, signWebhook(testWebhookSecret, tt.payload))
 			response := httptest.NewRecorder()
-			handler(testWebhookSecret).ServeHTTP(response, request)
+			handler(testWebhookSecret, &prWorker{}).ServeHTTP(response, request)
 			if response.Code != tt.status {
 				t.Errorf("status = %d, want %d", response.Code, tt.status)
 			}
@@ -89,7 +90,7 @@ func TestWebhookAuthentication(t *testing.T) {
 				request.Header.Add(githubSignatureHeader, signature)
 			}
 			response := httptest.NewRecorder()
-			handler(tt.secret).ServeHTTP(response, request)
+			handler(tt.secret, &prWorker{}).ServeHTTP(response, request)
 			if response.Code != tt.status {
 				t.Errorf("status = %d, want %d", response.Code, tt.status)
 			}
@@ -106,6 +107,7 @@ func TestWebhookLogsPullRequestMetadata(t *testing.T) {
 	const payload = `{
 		"action":"opened", "number":42,
 		"repository":{"full_name":"owner/repo"},
+		"installation":{"id":123},
 		"pull_request":{"title":"private-title", "body":"private-description"}
 	}`
 	request := httptest.NewRequest(http.MethodPost, "/webhooks/github", strings.NewReader(payload))
@@ -113,7 +115,8 @@ func TestWebhookLogsPullRequestMetadata(t *testing.T) {
 	request.Header.Set("X-GitHub-Delivery", "test-delivery")
 	request.Header.Set(githubSignatureHeader, signWebhook(testWebhookSecret, payload))
 	response := httptest.NewRecorder()
-	handler(testWebhookSecret).ServeHTTP(response, request)
+	worker := &prWorker{jobs: make(chan prJob, 1), seen: make(map[string]time.Time)}
+	handler(testWebhookSecret, worker).ServeHTTP(response, request)
 
 	if response.Code != http.StatusOK || response.Body.String() != "OK\n" {
 		t.Fatalf("unexpected response: %d %q", response.Code, response.Body.String())
